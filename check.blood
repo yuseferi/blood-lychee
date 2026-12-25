@@ -1,0 +1,66 @@
+namespace links
+
+/// A link's file and `#anchor`, decoded, or none when it leads out of the local files.
+pub struct Target { pub path: str, pub anchor: str }
+
+pub fn target(link: str) -> Option<Target> {
+    if link.starts_with("//") || has_scheme(link) { return Option.None }
+    let hash = link.find("#") ?? link.len()
+    let anchor = if hash < link.len() { decode(link[hash + 1..]) } else { "" }
+    let before = link[..hash]
+    let end = before.find("?") ?? before.len()
+    Option.Some(Target { path: decode(before[..end]), anchor })
+}
+
+/// Whether `link` starts like `https:` or `mailto:`.
+priv fn has_scheme(link: str) -> bool {
+    for i in 0..link.len() {
+        let b = link.byte(i)
+        if b == 58 { return i > 1 }
+        let ok = std.text.is_ascii_alpha(b) || (i > 0 && ((b >= 48 && b <= 57) || b == 43 || b == 45 || b == 46))
+        if !ok { return false }
+    }
+    false
+}
+
+priv fn hex(b: u8) -> Option<u8> {
+    if b >= 48 && b <= 57 { return Option.Some(b - 48) }
+    if b >= 97 && b <= 102 { return Option.Some(b - 87) }
+    if b >= 65 && b <= 70 { return Option.Some(b - 55) }
+    Option.None
+}
+
+/// Undoes `%20`-style escapes. A `%` that starts none stays as it is.
+pub fn decode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 37 && i + 2 < s.len() {
+            if hex(s.byte(i + 1)) is .Some(hi) {
+                if hex(s.byte(i + 2)) is .Some(lo) {
+                    out.push_byte(hi * 16 + lo)
+                    i += 3
+                    continue
+                }
+            }
+        }
+        out.push_byte(b)
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn is_markdown(path: str) -> bool {
+    let p = std.text.lower(path)
+    p.ends_with(".md") || p.ends_with(".markdown") || p.ends_with(".mkd")
+}
+
+/// Whether a page has `name`. GitHub ignores case, and gives HTML ids a `user-content-` prefix.
+pub fn has_anchor(page: Page, name: str) -> bool {
+    if name == "" || name == "top" || page.anchors.contains(name) { return true }
+    let want = std.text.lower(name)
+    let bare = if want.starts_with("user-content-") { want[13..].clone() } else { want.clone() }
+    for a in page.anchors.items() { if std.text.lower(a) == bare { return true } }
+    false
+}

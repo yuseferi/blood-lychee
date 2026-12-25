@@ -1,0 +1,123 @@
+namespace links
+
+/// A link or image as written, and the line it is on.
+pub struct Link { pub to: str, pub line: u64 }
+
+/// What a Markdown file links to, and the anchors others can link to in it.
+pub struct Page { pub links: Vec<Link>, pub anchors: Set<str> }
+
+/// The anchor GitHub gives a heading: lower case, spaces as dashes, punctuation dropped.
+pub fn anchor(heading: str) -> str {
+    let out = ""
+    for c in std.text.chars(heading.trim()) {
+        let s: str = ""
+        s.push_char(c)
+        if s == " " { out.push("-") }
+        else if s == "-" || s == "_" || std.text.is_alphanumeric(c) { out.push(std.text.lower(s)) }
+    }
+    out
+}
+
+/// Reads one Markdown file. `anchors` also holds `id` and `name` attributes from HTML.
+pub fn read(given: str) -> Page {
+    // The parser has no footnotes and would take `[^1]: text` for a link's address.
+    let src = given.replace("[^", "(^")
+    let page = Page { links: [], anchors: Set.new() }
+    // Where to look for the next link's text, so that repeated links get their own lines.
+    let at: u64 = 0
+    let line: u64 = 1
+    let counted: u64 = 0
+    md.parse_events(src, md.Flavor.Gfm) { batch, mut inlines =>
+        for i in 0..batch.events.len() {
+            let from = batch.sources[i].start
+            if from > at { at = from }
+            let found: Vec<str> = []
+            let title = ""
+            let heading = false
+            match batch.events[i] {
+                md.Block.Heading { level: _, text } => {
+                    heading = true
+                    inlines.parse(text.slice(batch.text)) { ev => take(ev, mut found, mut title, mut page.anchors) }
+                }
+                md.Block.Para { text, parent: _ } => inlines.parse(text.slice(batch.text)) { ev => take(ev, mut found, mut title, mut page.anchors) },
+                md.Block.Table { text, layout } => {
+                    // Rows are read as running text: a cell cannot hold a link that crosses its edge.
+                    inlines.parse(text.slice(batch.text)) { ev => take(ev, mut found, mut title, mut page.anchors) }
+                    let _ = layout
+                }
+                md.Block.Raw { text } => html(std.text.from_utf8_lossy(text.slice(batch.text)), mut found, mut page.anchors),
+                _ => {}
+            }
+            if heading {
+                let base = anchor(title)
+                let name = base.clone()
+                let n: u64 = 0
+                while page.anchors.contains(name) { n += 1; name = "$base-$n" }
+                page.anchors.insert(name)
+            }
+            for to in found {
+                let spot = try src[at..std.num.max(at, batch.sources[i].end)].find(to)
+                if spot is .Ok(s) { at = at + s }
+                while counted < at { if src.byte(counted) == 10 { line += 1 }; counted += 1 }
+                if spot is .Ok(_) { at += to.len() }
+                page.links.push(Link { to: to.clone(), line })
+            }
+        }
+    }
+    page
+}
+
+priv fn take(ev: md.Inline, mut found: Vec<str>, mut title: str, mut anchors: Set<str>) {
+    match ev {
+        md.Inline.Link { dest, title: _, safe: _ } => found.push(std.text.from_utf8_lossy(dest)),
+        md.Inline.Image { dest, title: _, safe: _ } => found.push(std.text.from_utf8_lossy(dest)),
+        md.Inline.Autolink { kind: _, text, safe: _ } => found.push("http:${std.text.from_utf8_lossy(text)}"),
+        md.Inline.Html { text } => html(std.text.from_utf8_lossy(text), mut found, mut anchors),
+        md.Inline.Text { text } => title.push(std.text.from_utf8_lossy(text)),
+        md.Inline.Code { text } => title.push(std.text.from_utf8_lossy(text)),
+        _ => {}
+    }
+}
+
+priv fn is_space(b: u8) -> bool { b == 32 || b == 9 || b == 10 || b == 13 }
+
+/// Collects link and anchor attributes from a piece of HTML, skipping comments.
+pub fn html(text: str, mut found: Vec<str>, mut anchors: Set<str>) {
+    let i: u64 = 0
+    let n = text.len()
+    while i < n {
+        if text.byte(i) != 60 { i += 1; continue }
+        if text[i..].starts_with("<!--") {
+            i = if (try text[i..].find("-->")) is .Ok(e) { i + e + 3 } else { n }
+            continue
+        }
+        i += 1
+        while i < n && !is_space(text.byte(i)) && text.byte(i) != 62 { i += 1 }
+        while i < n && text.byte(i) != 62 {
+            if is_space(text.byte(i)) || text.byte(i) == 47 { i += 1; continue }
+            let start = i
+            while i < n && !is_space(text.byte(i)) && text.byte(i) != 61 && text.byte(i) != 62 { i += 1 }
+            let name = std.text.lower(text[start..i])
+            while i < n && is_space(text.byte(i)) { i += 1 }
+            if i >= n || text.byte(i) != 61 { continue }
+            i += 1
+            while i < n && is_space(text.byte(i)) { i += 1 }
+            if i >= n { break }
+            let q = text.byte(i)
+            let value = ""
+            if q == 34 || q == 39 {
+                let open = i + 1
+                i = open
+                while i < n && text.byte(i) != q { i += 1 }
+                value = text[open..i].clone()
+                i += 1
+            } else {
+                let open = i
+                while i < n && !is_space(text.byte(i)) && text.byte(i) != 62 { i += 1 }
+                value = text[open..i].clone()
+            }
+            if name == "href" || name == "src" { found.push(value) }
+            else if name == "id" || name == "name" { anchors.insert(value) }
+        }
+    }
+}

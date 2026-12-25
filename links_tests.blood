@@ -1,0 +1,50 @@
+namespace links
+
+priv fn found(src: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in read(src).links { out.push("${l.line} ${l.to}") }
+    out
+}
+
+test "anchors follow GitHub" {
+    assert anchor("Hello, World!") == "hello-world"
+    assert anchor("a - b --- c") == "a---b-----c"
+    assert anchor("snake_case `code`") == "snake_case-code"
+    assert anchor("Café 日本語") == "café-日本語"
+}
+
+test "repeated headings are numbered, and markup is not part of the name" {
+    let p = read("# One\n## Two *x*\n## One\n## One\n")
+    assert has_anchor(p, "one") && has_anchor(p, "one-1") && has_anchor(p, "one-2") && has_anchor(p, "two-x")
+    assert !has_anchor(p, "one-3")
+}
+
+test "links are found with their lines" {
+    assert found("[a](x.md)\n\ntext [b](y.md)\n![c](z.png) [d][r]\n\n[r]: w.md\n") == ["1 x.md", "3 y.md", "4 z.png", "4 w.md"]
+    assert found("| h |\n|---|\n| [a](x.md) |\n| [b](x.md) |\n") == ["3 x.md", "4 x.md"]
+}
+
+test "code, comments and footnotes are not links" {
+    assert found("`[a](x.md)`\n\n```\n[a](x.md)\n```\n\n<!-- <a href=\"x\"> -->\n\nnote[^1]\n\n[^1]: Text\n") == []
+}
+
+test "HTML links and anchors count" {
+    let p = read("<p align=center><img src='a.png'></p>\n\nsee <a id=here href=\"b.md\">b</a>\n")
+    assert p.links.len() == 2 && p.links[0].to == "a.png" && p.links[1].to == "b.md"
+    assert has_anchor(p, "here") && has_anchor(p, "user-content-here") && has_anchor(p, "HERE")
+}
+
+test "only local links have a target" {
+    for out in ["https://x.y/a", "mailto:a@b.c", "//cdn/x", "tel:123"] { assert target(out) is .None }
+    let .Some(t) = target("a%20b.md?plain=1#c%2Fd") else { assert false; return }
+    assert t.path == "a b.md"
+    assert t.anchor == "c/d"
+    assert decode("100%") == "100%"
+}
+
+test "links are placed next to their file or under the root" {
+    assert place("/r", "docs/a.md", "b.md") == "docs/b.md"
+    assert place("/r", "docs/a.md", "/b.md") == "/r/b.md"
+    assert place("/r", "docs/a.md", "") == "docs/a.md"
+    assert place(".", "a.md", "b.md") == "./b.md" || place(".", "a.md", "b.md") == "b.md"
+}

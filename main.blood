@@ -1,0 +1,116 @@
+/// `blood-lychee`: finds broken links between local files and headings in Markdown.
+namespace links
+
+/// Find broken links to files and headings in Markdown. Exits 1 when there are any.
+@derive(cli.Command)
+pub struct Args {
+    @cli.Command(value_name: "DIR", help: "Where links that start with / begin", default: ".")
+    root_dir: str,
+    @cli.Command(value_name: "GLOB", help: "Do not check links that match; repeat for more")
+    exclude: Vec<str>,
+    @cli.Command(value_name: "GLOB", help: "Do not read files that match; repeat for more")
+    exclude_path: Vec<str>,
+    @cli.Command(help: "Do not check #headings, only files")
+    no_fragments: bool,
+    @cli.Command(help: "Read hidden files and those in .gitignore too")
+    all: bool,
+    @cli.Command(help: "Print the results as JSON")
+    json: bool,
+    @cli.Command(positional: true, help: "Markdown files or folders to check [default: .]")
+    inputs: Vec<str>,
+}
+
+pub struct Refused { pub why: str }
+
+@derive(std.Json)
+pub struct Broken { pub file: str, pub line: u64, pub link: str, pub why: str }
+
+@derive(std.Json)
+pub struct Report { pub files: u64, pub checked: u64, pub skipped: u64, pub broken: Vec<Broken> }
+
+/// The Markdown files among and below `inputs`, each once.
+priv fn sources(a: Args) -> Vec<str> needs { std.sys.Fs } fails { Refused } {
+    let out: Vec<str> = []
+    let given: Vec<str> = if a.inputs.len() == 0 { ["."] } else { a.inputs.clone() }
+    for input in given {
+        let info = try { std.sys.Fs.stat(input)? } catch { _ => fail Refused { why: "$input: no such file or folder" } }
+        if info.kind != std.sys.FileKind.Dir { out.push(input.clone()); continue }
+        let o = walk.Options.new([input.clone()])
+        o.hidden = a.all
+        o.no_ignore = a.all
+        for g in a.exclude_path { o.excludes.push(walk.Glob.parse(g)) }
+        let w = walk.Walk.new(o)
+        while w.next() is .Some(e) {
+            if e.kind == std.sys.FileKind.File && is_markdown(e.path) { out.push(e.path.clone()) }
+        }
+        if w.all_errors().len() > 0 { fail Refused { why: w.all_errors()[0].clone() } }
+    }
+    out
+}
+
+priv fn load(path: str) -> Page needs { std.sys.Fs } fails { std.sys.IoError } {
+    read(std.text.from_utf8_lossy(std.sys.Fs.read(path)?))
+}
+
+/// Where a link to `to` in `file` leads.
+pub fn place(root: str, file: str, to: str) -> str {
+    if to == "" { return file.clone() }
+    let base = if to.starts_with("/") { root.clone() } else { std.path.parent(file) ?? "." }
+    let rest = if to.starts_with("/") { to[1..].clone() } else { to.clone() }
+    std.path.join(base, rest)
+}
+
+pub fn run(a: Args) -> Report needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let files = sources(a)?
+    let r = Report { files: files.len(), checked: 0, skipped: 0, broken: [] }
+    let skip: Vec<walk.Glob> = []
+    for g in a.exclude { skip.push(walk.Glob.parse(g)) }
+    let pages: Map<str, Page> = Map.new()
+    for file in files {
+        let page = load(file)?
+        for l in page.links {
+            let skipped = false
+            for g in skip { if g.matches(l.to, walk.EntryKind.File) { skipped = true } }
+            let to: Option<Target> = if skipped { Option.None } else { target(l.to) }
+            let .Some(t) = to else { r.skipped += 1; continue }
+            r.checked += 1
+            if l.to == "" {
+                r.broken.push(Broken { file: file.clone(), line: l.line, link: "(empty)", why: "links to nothing" })
+                continue
+            }
+            let path = place(a.root_dir, file, t.path)
+            if !std.sys.Fs.exists(path)? {
+                r.broken.push(Broken { file: file.clone(), line: l.line, link: l.to.clone(), why: "no such file" })
+                continue
+            }
+            if a.no_fragments || t.anchor == "" || !is_markdown(path) { continue }
+            if !pages.contains(path) { pages.insert(path.clone(), load(path)?) }
+            if pages.lookup(path) is .Some(p) {
+                if !has_anchor(p, t.anchor) {
+                    r.broken.push(Broken { file: file.clone(), line: l.line, link: l.to.clone(), why: "no such heading" })
+                }
+            }
+        }
+    }
+    r
+}
+
+pub fn render(r: Report) -> str {
+    let out = ""
+    for b in r.broken { out.push("${b.file}:${b.line}: ${b.link}: ${b.why}\n") }
+    out.push("${r.broken.len()} broken, ${r.checked} checked, ${r.skipped} skipped, in ${r.files} files\n")
+    out
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let a = cli.parse_versioned<Args>("blood-lychee", "0.1.0", std.os.args())?
+        let r = run(a)?
+        std.sys.Stdio.write_out(if a.json { "${std.json.encode(r)}\n" } else { render(r) })?
+        if r.broken.len() > 0 { 1 } else { 0 }
+    } catch {
+        Refused { why } => { std.sys.Stdio.eprintln("blood-lychee: $why"); 2 },
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("blood-lychee: $path: $kind"); 2 },
+        u => cli.report(u),
+    }
+}

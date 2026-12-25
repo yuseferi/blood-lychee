@@ -1,0 +1,11 @@
+Package {
+    name: "links"
+    version: "0.1.0"
+    toolchain: "0.0.22"
+    entry: "links.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "md", source: .Blood }
+        Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }
+    ]
+}
