@@ -104,7 +104,7 @@ pub fn render(r: Report) -> str {
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     try {
-        let a = cli.parse_versioned<Args>("blood-lychee", "0.1.0", std.os.args())?
+        let a = cli.parse_versioned<Args>("blood-lychee", "0.1.1", std.os.args())?
         let r = run(a)?
         std.sys.Stdio.write_out(if a.json { "${std.json.encode(r)}\n" } else { render(r) })?
         if r.broken.len() > 0 { 1 } else { 0 }

@@ -6,14 +6,15 @@ pub struct Link { pub to: str, pub line: u64 }
 /// What a Markdown file links to, and the anchors others can link to in it.
 pub struct Page { pub links: Vec<Link>, pub anchors: Set<str> }
 
-/// The anchor GitHub gives a heading: lower case, spaces as dashes, punctuation dropped.
+/// The anchor GitHub gives a heading: lower case, spaces as dashes, punctuation dropped. The marks and joiners
+/// inside an emoji stay, though the emoji goes.
 pub fn anchor(heading: str) -> str {
     let out = ""
     for c in std.text.chars(heading.trim()) {
         let s: str = ""
         s.push_char(c)
         if s == " " { out.push("-") }
-        else if s == "-" || s == "_" || std.text.is_alphanumeric(c) { out.push(std.text.lower(s)) }
+        else if s == "-" || regex.is_word_scalar(c) { out.push(std.text.lower(s)) }
     }
     out
 }

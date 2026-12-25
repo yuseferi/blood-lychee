@@ -48,3 +48,16 @@ test "links are placed next to their file or under the root" {
     assert place("/r", "docs/a.md", "") == "docs/a.md"
     assert place(".", "a.md", "b.md") == "./b.md" || place(".", "a.md", "b.md") == "b.md"
 }
+
+test "anchors of emoji and other scripts are those GitHub makes" {
+    assert anchor("\u{2699}\u{fe0f} Aa") == "\u{fe0f}-aa"
+    assert anchor("\u{1f468}\u{200d}\u{1f4bb} Bb") == "\u{200d}-bb"
+    assert anchor("1\u{fe0f}\u{20e3} Cc") == "1\u{fe0f}\u{20e3}-cc"
+    assert anchor("Cafe\u{301} Dd") == "cafe\u{301}-dd"
+    assert anchor("\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940} Ee") == "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940}-ee"
+    assert anchor("x\u{b2} Ff") == "x-ff" && anchor("\u{2460} Gg") == "-gg" && anchor("\u{bd} Pp") == "-pp"
+    assert anchor("a\u{203f}b Hh") == "a\u{203f}b-hh" && anchor("\u{2163} Ii") == "\u{2173}-ii"
+    assert anchor("zero\u{200b}width Jj") == "zerowidth-jj" && anchor("soft\u{ad}hyphen Kk") == "softhyphen-kk"
+    assert anchor("\u{1f44d}\u{1f3fd} Ll") == "-ll" && anchor("a\u{200c}b Mm") == "a\u{200c}b-mm"
+    assert anchor("\u{24d0} Nn") == "\u{24d0}-nn" && anchor("\u{663} Oo") == "\u{663}-oo"
+}
